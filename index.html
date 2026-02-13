@@ -1,0 +1,1117 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Handball Analytics</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.19.3/package/dist/xlsx.full.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    
+    <style>
+        :root {
+            --bg-dark: #121212;
+            --bg-card: #1e1e1e;
+            --bg-hover: #2c2c2c;
+            --accent-green: #00e676;
+            --accent-red: #ff5252;
+            --accent-blue: #2979ff;
+        }
+        body { background-color: var(--bg-dark); color: white; font-family: 'Segoe UI', sans-serif; }
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: var(--bg-dark); }
+        ::-webkit-scrollbar-thumb { background: #444; border-radius: 4px; }
+
+        /* --- MATRIX 7x6 STYLING --- */
+        .matrix-grid {
+            display: grid;
+            grid-template-columns: 1fr 30px 1fr 1fr 1fr 30px 1fr;
+            grid-template-rows: 0.6fr 30px 1fr 1fr 1fr 30px;
+            gap: 2px;
+            width: 100%;
+            aspect-ratio: 1.4;
+            max-height: 500px;
+            background: #222; padding: 5px; border-radius: 8px;
+            margin: 0 auto;
+        }
+
+        .court-container {
+            position: relative;
+            width: 100%;
+            aspect-ratio: 1.6;
+            max-height: 500px;
+            background: #2e3b28;
+            border-radius: 8px;
+            overflow: hidden;
+            margin: 0 auto;
+        }
+
+        .m-cell {
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            font-size: 0.6rem; text-align: center;
+            background: #2a2a2a; color: #555;
+            transition: 0.2s; cursor: pointer;
+            border: 1px solid rgba(255,255,255,0.02);
+            overflow: hidden; position: relative;
+        }
+        .m-cell:hover { z-index: 10; transform: scale(1.05); border-color: white; box-shadow: 0 0 10px black; }
+        .m-cell.active-filter { border: 2px solid var(--accent-blue); box-shadow: inset 0 0 10px var(--accent-blue); }
+
+        .m-cell .val-main { font-weight: bold; color: white; font-size: 0.85rem; line-height: 1; }
+        .m-cell .val-sub { font-size: 0.55rem; color: #ccc; margin-top: 1px; }
+        
+        .m-cell.layout-row { flex-direction: row; gap: 4px; }
+        .m-cell.layout-row span { font-size: 0.7rem; font-weight: bold; color: white; }
+
+        .vertical-text {
+            writing-mode: vertical-lr; transform: rotate(180deg);
+            white-space: nowrap;
+            display: flex; align-items: center; justify-content: center; gap: 4px;
+        }
+
+        .m-cell .val-dist { 
+            font-size: 0.75rem; font-weight: 900; color: black; 
+            position: absolute; bottom: 0px; right: 2px; 
+            text-shadow: 0px 0px 3px rgba(255,255,255,0.8);
+            pointer-events: none;
+        }
+
+        .zone-goal { background: rgba(0, 230, 118, 0.05); } 
+        .zone-post { background: rgba(255, 234, 0, 0.15); border: 1px solid rgba(255, 234, 0, 0.3); }
+        .zone-miss { background: rgba(255, 82, 82, 0.05); }
+
+        .sidebar-item { cursor: pointer; padding: 8px 12px; border-radius: 6px; transition: 0.2s; }
+        .sidebar-item:hover { background: var(--bg-hover); }
+        .sidebar-item.active { background: var(--accent-blue); color: white; font-weight: bold; }
+        
+        .kpi-card { background: var(--bg-card); padding: 15px; border-radius: 8px; border-left: 4px solid var(--accent-blue); }
+        
+        table.sortable th { cursor: pointer; user-select: none; background: #333; position: sticky; top: 0; }
+        #courtCanvas { cursor: crosshair; }
+
+        /* --- DRUCK-ELEMENTE IM NORMAL-MODUS AUSBLENDEN --- */
+        #print-report-header, #print-footer {
+            display: none;
+        }
+        
+        @media print {
+            /* FIX: Charts responsive scaling for Print */
+            canvas {
+                max-width: 100% !important;
+                width: 100% !important;
+                height: auto !important;
+            }
+            
+            /* Specific fix for Momentum Chart Container */
+            #print-section-momentum {
+                break-before: page;
+                page-break-before: always;
+                margin-top: 20px !important;
+                display: block !important;
+            }
+    
+            /* Sidebar und UI-Elemente ausblenden */
+            aside, header, #file-upload, button, .sidebar-item, #sub-filter-badge {
+                display: none !important;
+            }
+
+            /* Haupt-Layout für Druck öffnen */
+            body, main, #dashboard-container {
+                display: block !important;
+                overflow: visible !important;
+                width: 100% !important;
+                height: auto !important;
+                background: white !important;
+                color: black !important;
+                margin: 0 !important;
+                padding: 0 !important;
+            }
+
+            /* --- DRUCK-OPTIK (TINTE SPAREN + FARBEN ERHALTEN) --- */
+            
+            /* WICHTIG: Erlaubt das Drucken von Hintergrundfarben */
+            .m-cell, .court-container {
+                -webkit-print-color-adjust: exact !important; 
+                print-color-adjust: exact !important;
+            }
+            
+            /* Matrix Hintergrund dunkel, aber KEIN override für m-cell, damit Farben wirken */
+            .matrix-grid {
+                background-color: #222 !important;
+            }
+            
+            /* Text in der Matrix MUSS weiß bleiben, sonst sieht man ihn auf dunklen Farben nicht */
+            .m-cell span, .m-cell .val-main, .m-cell .val-sub {
+                color: white !important;
+            }
+
+             /* Spielfeld Hintergrund festlegen */
+             .court-container {
+                background-color: #2e3b28 !important; /* Court grün lassen */
+                border: 1px solid #000 !important;
+            }
+
+            /* KPI & Cards Weiß */
+            .kpi-card, 
+            .bg-\[\#1e1e1e\], 
+            .bg-\[\#1e1e1e\].border.border-gray-700 {
+                background-color: white !important;
+                border: 1px solid #ccc !important;
+                color: black !important;
+                box-shadow: none !important;
+                -webkit-print-color-adjust: exact !important;
+            }
+
+            /* Schrift Schwarz (außer Matrix/Court) */
+            .kpi-card *, .kpi-card .text-gray-400, .kpi-card .text-gray-500, .kpi-card .text-2xl, .kpi-card .text-xl,
+            .text-gray-300, .text-gray-400, .text-gray-500 {
+                color: black !important;
+            }
+            /* Globale Weiß-Texte schwarz machen, ABER Matrix und Court schützen */
+            .text-white:not(.m-cell *):not(.court-container *) { color: #000 !important; }
+
+            /* HEADER */
+            #print-report-header {
+                display: block !important;
+                font-size: 24px;
+                font-weight: bold;
+                border-bottom: 2px solid #000;
+                margin-bottom: 20px;
+                padding-bottom: 10px;
+                color: black !important;
+                width: 100%;
+            }
+
+            /* SEITENZAHLEN */
+            @page {
+                margin: 15mm;
+                @bottom-right {
+                    content: "Seite " counter(page);
+                    font-size: 10pt;
+                }
+            }
+            #print-footer {
+                display: block !important;
+                position: fixed; bottom: 0; right: 0; width: 100%; text-align: right;
+                font-size: 10px; color: #555; background: white; padding-top: 5px; border-top: 1px solid #ccc;
+            }
+
+            /* --- STRUKTUR & SEITENUMBRÜCHE --- */
+
+            /* Layout-Grids auflösen zu Block */
+            .grid.lg-grid-cols-2 {
+                display: block !important;
+            }
+
+            /* Seite 1: Header + KPIs */
+            .grid.grid-cols-1.md-grid-cols-5 {
+                display: grid !important;
+                grid-template-columns: repeat(5, 1fr) !important; 
+                gap: 10px !important;
+                margin-bottom: 40px !important;
+            }
+
+            /* Seite 2: Charts */
+            #print-section-charts {
+                break-before: page;
+                page-break-before: always;
+                margin-top: 20px !important;
+            }
+
+            /* Seite 3: Wurfbild (Matrix) */
+            #print-card-matrix {
+                break-before: page;
+                page-break-before: always;
+                margin-top: 20px !important;
+                height: 90vh !important;
+            }
+            #print-card-matrix .matrix-grid {
+                max-height: 600px !important;
+                width: 90% !important;
+            }
+
+            /* Seite 4: Heatmap (Court) */
+            #print-card-court {
+                break-before: page;
+                page-break-before: always;
+                margin-top: 20px !important;
+                height: 90vh !important;
+            }
+             #print-card-court .court-container {
+                max-height: 600px !important;
+                width: 90% !important;
+            }
+
+            /* Seite 5: Tabelle */
+            #print-section-stats {
+                break-before: page;
+                page-break-before: always;
+                margin-top: 20px !important;
+            }
+            
+            /* Tabelle Optimierung */
+            table { width: 100% !important; font-size: 10px !important; }
+            th { background: #eee !important; color: black !important; }
+            tr { border-bottom: 1px solid #ccc !important; }
+            td { color: black !important; }
+        }
+    </style>
+</head>
+<body class="flex h-screen overflow-hidden">
+
+    <aside id="sidebar" class="w-64 bg-black border-r border-gray-800 flex flex-col h-full flex-shrink-0 transition-all duration-300 overflow-hidden">
+        <div class="p-4 border-b border-gray-800">
+            <h1 class="text-xl font-bold text-blue-400">Handball Analytics </h1>
+        </div>
+        <div class="p-2 overflow-y-auto flex-grow" id="sidebar-content">
+            <div class="p-4 text-gray-500 text-center text-sm">Bitte Datei importieren...</div>
+        </div>
+    </aside>
+
+    <main class="flex-grow flex flex-col h-full overflow-hidden bg-[#121212] relative">
+        
+        <header class="h-14 border-b border-gray-800 flex items-center justify-between px-6 bg-[#1e1e1e]">
+    <div class="flex items-center gap-4">
+        <button onclick="toggleSidebar()" class="text-gray-400 hover:text-white transition-colors focus:outline-none" title="Menü umschalten">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+        </button>
+        <div id="current-view-title" class="text-lg font-bold">Übersicht</div>
+        <div id="sub-filter-badge" class="hidden px-2 py-1 bg-yellow-600 text-xs rounded text-white font-bold cursor-pointer" onclick="clearSubFilter()" title="Klicken zum Entfernen"> Filter aktiv ✕ </div>
+    </div>
+    
+    <div class="flex items-center gap-2">
+        <label class="bg-green-600 hover:bg-green-700 text-white font-bold py-1 px-3 rounded text-sm cursor-pointer transition">
+            📂 Import
+            <input type="file" id="file-upload" accept=".xlsx" class="hidden" onchange="handleFileUpload(this)">
+        </label>
+        
+        <button onclick="window.print()" class="bg-blue-600 hover:bg-blue-700 px-3 py-1 rounded text-sm font-bold">📄 PDF Report</button>
+    </div>
+</header>
+
+        <div class="flex-grow overflow-y-auto p-6 scroll-smooth" id="dashboard-container">
+            
+            <div id="print-report-header">
+                <h1>Analyse Report</h1>
+                <p class="text-sm font-normal text-gray-600" id="print-subtitle">Gesamtübersicht</p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-5 gap-4 mb-6" id="print-section-kpi">
+                <div class="kpi-card border-l-green-500">
+                    <div class="text-gray-400 text-xs uppercase">Tore / Würfe</div>
+                    <div class="text-2xl font-bold" id="kpi-goals">0 / 0</div>
+                    <div class="text-sm text-gray-500" id="kpi-efficiency">0% Effizienz</div>
+                </div>
+                <div class="kpi-card border-l-yellow-400">
+                    <div class="text-gray-400 text-xs uppercase">7-Meter</div>
+                    <div class="text-2xl font-bold" id="kpi-7m">0 / 0</div>
+                    <div class="text-sm text-gray-500" id="kpi-7m-perc">0% Quote</div>
+                </div>
+                <div class="kpi-card border-l-red-500">
+                    <div class="text-gray-400 text-xs uppercase">Techn. Fehler</div>
+                    <div class="text-2xl font-bold" id="kpi-turnovers">0</div>
+                    <div class="text-sm text-gray-500">Ballverluste</div>
+                </div>
+                <div class="kpi-card border-l-blue-500">
+                    <div class="text-gray-400 text-xs uppercase">Effektivste Pos</div>
+                    <div class="text-xl font-bold truncate" id="kpi-best-pos">-</div>
+                    <div class="text-sm text-gray-500">Höchste Quote</div>
+                </div>
+                <div class="kpi-card border-l-purple-500">
+                    <div class="text-gray-400 text-xs uppercase">Disziplin</div>
+                    <div class="text-xl font-bold" id="kpi-discipline">0 min</div>
+                    <div class="text-sm text-gray-500">Zeitstrafen</div>
+                </div>
+            </div>
+
+            <!-- NEW KPI ROW -->
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6" id="print-section-kpi-2">
+                <div class="kpi-card border-l-orange-500">
+                    <div class="text-gray-400 text-xs uppercase">7m Gezogen</div>
+                    <div class="text-2xl font-bold" id="kpi-7m-drawn">0</div>
+                    <div class="text-sm text-gray-500">Strafwürfe geholt</div>
+                </div>
+                <div class="kpi-card border-l-teal-400">
+                    <div class="text-gray-400 text-xs uppercase">Steals</div>
+                    <div class="text-2xl font-bold" id="kpi-steals">0</div>
+                    <div class="text-sm text-gray-500">Ballgewinne</div>
+                </div>
+                <div class="kpi-card border-l-indigo-500">
+                    <div class="text-gray-400 text-xs uppercase">Blocks</div>
+                    <div class="text-2xl font-bold" id="kpi-blocks">0</div>
+                    <div class="text-sm text-gray-500">Geblockte Würfe</div>
+                </div>
+                <div class="kpi-card border-l-pink-600">
+                    <div class="text-gray-400 text-xs uppercase">Fouls</div>
+                    <div class="text-2xl font-bold" id="kpi-fouls">0</div>
+                    <div class="text-sm text-gray-500">Stoppfouls</div>
+                </div>
+            </div>
+
+            <!-- NEW KPI ROW: BEST PLAYERS -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6" id="print-section-kpi-3">
+                <div class="kpi-card border-l-green-400">
+                    <div class="text-gray-400 text-xs uppercase">Best Offensive Player</div>
+                    <div class="text-xl font-bold truncate" id="kpi-best-off">-</div>
+                    <div class="text-sm text-gray-500" id="kpi-best-off-val">0.0 Rating</div>
+                </div>
+                <div class="kpi-card border-l-red-500">
+                    <div class="text-gray-400 text-xs uppercase">Best Defensive Player</div>
+                    <div class="text-xl font-bold truncate" id="kpi-best-def">-</div>
+                    <div class="text-sm text-gray-500" id="kpi-best-def-val">0.0 Rating</div>
+                </div>
+            </div>
+
+
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6" id="print-section-charts">
+                
+                <div class="bg-[#1e1e1e] border border-gray-700 rounded-lg p-4">
+                    <h3 class="font-bold text-gray-300 mb-4">📈 Spielverlauf (Score)</h3>
+                    <div class="h-[350px] bg-[#121212] rounded p-2 relative">
+                         <canvas id="scoreChart"></canvas>
+                    </div>
+                </div>
+            
+                <div class="bg-[#1e1e1e] border border-gray-700 rounded-lg p-4">
+                    <h3 class="font-bold text-gray-300 mb-4">📊 Momentum (Tore pro 5 Min)</h3>
+                    <div class="h-[350px] bg-[#121212] rounded p-2 relative">
+                        <canvas id="freqChart"></canvas>
+                    </div>
+                </div>
+            
+            </div>
+            <!-- NEW MOMENTUM CHART ROW (Fixed for Print) -->
+            <div class="grid grid-cols-1 gap-6 mb-6" id="print-section-momentum">
+                <div class="bg-[#1e1e1e] border border-gray-700 rounded-lg p-4">
+                    <h3 class="font-bold text-gray-300 mb-4">⚡ Performance Momentum (Gewichtete Ereignisse / 5 Min)</h3>
+                    <div class="h-[350px] bg-[#121212] rounded p-2 relative">
+                        <canvas id="perfChart"></canvas>
+                    </div>
+                </div>
+            </div>
+
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+                
+                <div class="bg-[#1e1e1e] border border-gray-700 rounded-lg p-4 flex flex-col" id="print-card-matrix">
+                    <div class="flex justify-between items-center mb-2">
+                        <h3 class="font-bold text-gray-300">🎯 Wurfbild</h3>
+                    </div>
+                    <div class="flex-grow bg-[#181818] rounded border border-gray-800 p-2 flex justify-center items-center">
+                        <div id="matrix-container" class="matrix-grid"></div>
+                    </div>
+                </div>
+
+                <div class="bg-[#1e1e1e] border border-gray-700 rounded-lg p-4 flex flex-col" id="print-card-court">
+                    <div class="flex justify-between items-center mb-2">
+                        <h3 class="font-bold text-gray-300">📍 Wurfpositionen Heatmap</h3>
+                    </div>
+                    <div class="court-container border border-white/10 shadow-inner">
+                        <canvas id="courtCanvas" class="w-full h-full"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-[#1e1e1e] border border-gray-700 rounded-lg overflow-hidden min-h-[400px]" id="print-section-stats">
+                <div class="flex border-b border-gray-700 bg-[#252525]">
+                    <button class="px-6 py-3 font-bold text-sm bg-gray-800 border-r border-gray-700 text-blue-400" onclick="switchTab('stats')">📊 Statistik Tabelle</button>
+                    <button class="px-6 py-3 font-bold text-sm text-gray-400 hover:text-white" onclick="switchTab('timeline')">⏱️ Timeline Liste</button>
+                </div>
+
+                <div class="p-4 bg-[#1e1e1e]">
+                    <div id="tab-stats" class="block overflow-x-auto">
+                        <table class="w-full text-sm text-left text-gray-400 sortable" id="stats-table">
+                            <thead class="text-xs uppercase bg-[#252525] text-gray-300">
+                                <tr>
+                                    <th class="px-2 py-3 cursor-pointer" onclick="sortTable(0)">Name</th>
+                                    <th class="px-2 py-3 cursor-pointer" onclick="sortTable(1)" title="Tore / Würfe">T/W</th>
+                                    <th class="px-2 py-3 cursor-pointer" onclick="sortTable(2)">%</th>
+                                    <th class="px-2 py-3 cursor-pointer" onclick="sortTable(3)" title="7m Treffer / Versuche">7m</th>
+                                    <th class="px-2 py-3 cursor-pointer text-orange-400" onclick="sortTable(4)" title="7m Herausgeholt">7m+</th>
+                                    <th class="px-2 py-3 cursor-pointer text-blue-400" onclick="sortTable(5)" title="Steals (Ballgewinne)">ST</th>
+                                    <th class="px-2 py-3 cursor-pointer text-purple-400" onclick="sortTable(6)" title="Blocks (Defensiv)">BLK</th>
+                                    <th class="px-2 py-3 cursor-pointer text-pink-500" onclick="sortTable(7)" title="Stoppfouls (Defensiv)">FOUL</th>
+                                    <th class="px-2 py-3 cursor-pointer text-red-400" onclick="sortTable(8)" title="Wurf wurde geblockt (Offensiv)">GBL</th>
+                                    <th class="px-2 py-3 cursor-pointer" onclick="sortTable(9)" title="Technische Fehler">TF</th>
+                                    <th class="px-2 py-3 cursor-pointer" onclick="sortTable(10)">2'</th>
+                                    <th class="px-2 py-3 cursor-pointer text-green-300" onclick="sortTable(11)" title="Offensiv Rating">Off</th>
+                                    <th class="px-2 py-3 cursor-pointer text-red-300" onclick="sortTable(12)" title="Defensiv Rating">Def</th>
+                                    <th class="px-2 py-3 cursor-pointer" onclick="sortTable(13)">Total</th>
+                                </tr>
+                            </thead>
+                            <tbody id="stats-body"></tbody>
+                        </table>
+                    </div>
+
+                    <div id="tab-timeline" class="hidden">
+                        <div class="flex flex-col gap-2 max-h-[500px] overflow-y-auto" id="timeline-list"></div>
+                    </div>
+                </div>
+            </div>
+            
+            <div id="print-footer">
+                Handball Analytics Pro Report
+            </div>
+        </div>
+    </main>
+
+    <script>
+        /* --- CONFIG --- */
+        let rawData = [];
+        let teams = { home: "", guest: "" };
+        let currentFilter = { type: 'all', value: null }; 
+        let subFilter = { type: null, value: null }; 
+
+        const zoneMap = {
+            'LINKS OBEN VORBEI': 0, 'RECHTS OBEN VORBEI': 6,
+            'DRÜBER LINKS': 2, 'DRÜBER MITTE': 3, 'DRÜBER RECHTS': 4,
+            'LATTE LINKS': 9, 'LATTE MITTE': 10, 'LATTE RECHTS': 11,
+            'LINKS VORBEI OBEN': 14, 'RECHTS VORBEI OBEN': 20,
+            'PFOSTEN LINKS OBEN': 15, 'PFOSTEN RECHTS OBEN': 19,
+            'GEHALTEN: OBEN LINKS': 16, 'GEHALTEN: OBEN MITTE': 17, 'GEHALTEN: OBEN RECHTS': 18,
+            'TOR OBEN LINKS': 16, 'TOR OBEN MITTE': 17, 'TOR OBEN RECHTS': 18, 'OL': 16, 'OM': 17, 'OR': 18,
+            'LINKS VORBEI HALB': 21, 'RECHTS VORBEI HALB': 27,
+            'PFOSTEN LINKS HALB': 22, 'PFOSTEN RECHTS HALB': 26,
+            'GEHALTEN: HALB LINKS': 23, 'GEHALTEN: HALB MITTE': 24, 'GEHALTEN: HALB RECHTS': 25,
+            'TOR HALB LINKS': 23, 'TOR MITTE': 24, 'TOR HALB RECHTS': 25, 'ML': 23, 'MM': 24, 'MR': 25,
+            'LINKS VORBEI UNTEN': 28, 'RECHTS VORBEI UNTEN': 34,
+            'PFOSTEN LINKS UNTEN': 29, 'PFOSTEN RECHTS UNTEN': 33,
+            'GEHALTEN: UNTEN LINKS': 30, 'GEHALTEN: UNTEN MITTE': 31, 'GEHALTEN: UNTEN RECHTS': 32,
+            'TOR UNTEN LINKS': 30, 'TOR UNTEN MITTE': 31, 'TOR UNTEN RECHTS': 32, 'UL': 30, 'UM': 31, 'UR': 32,
+            'PFOSTEN FUSS LINKS': 36, 'PFOSTEN FUSS RECHTS': 40
+        };
+
+        const zoneTypes = {
+            goal: [16,17,18,23,24,25,30,31,32],
+            post: [9,10,11,15,19,22,26,29,33,36,40],
+            miss: [0,2,3,4,6,14,20,21,27,28,34]
+        };
+
+        /* --- IMPORT --- */
+        async function handleFileUpload(input) {
+            const file = input.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const workbook = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+                const json = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]);
+                processData(json);
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function processData(data) {
+            rawData = data;
+            const t = [...new Set(data.map(r => r.Team).filter(x => x))];
+            if(t.length > 1) { teams.home = t[0]; teams.guest = t[1]; }
+            else { teams.home = t[0] || "Heim"; teams.guest = "Gast"; }
+            buildSidebar();
+            updateDashboard();
+        }
+
+        /* --- HELPERS --- */
+        function isGoal(evt) { return evt && (evt.toUpperCase().includes('TOR') || evt.toUpperCase().includes('GOAL')); }
+        function isMiss(evt) { return evt && !isGoal(evt) && (evt.toUpperCase().includes('FEHL') || evt.toUpperCase().includes('PFOSTEN') || evt.toUpperCase().includes('LATTE') || evt.toUpperCase().includes('GEHALTEN')); }
+        function is7m(r) { return (r.Ereignis||"").toUpperCase().includes('7M') || (r.Pos||"").toUpperCase().includes('7M'); }
+        function getZoneIndex(r) {
+            if(!r.Ziel) return -1;
+            let idx = zoneMap[r.Ziel.toUpperCase().trim()];
+            if(idx === undefined) {
+                for(let key in zoneMap) { if(r.Ziel.toUpperCase().includes(key)) { idx = zoneMap[key]; break; } }
+            }
+            return idx;
+        }
+
+        function buildSidebar() {
+            const sb = document.getElementById('sidebar-content');
+            sb.innerHTML = `<div class="sidebar-item active mb-2" onclick="setFilter('all', null, this)">📊 Match Report</div>`;
+            [teams.home, teams.guest].forEach(team => {
+                if(!team) return;
+                const players = [...new Set(rawData.filter(r => r.Team === team && r.Name).map(r => r.Name))].sort();
+                let html = `<div class="mt-4"><div class="text-xs font-bold text-gray-500 uppercase px-2 mb-1">${team}</div>`;
+                html += `<div class="sidebar-item pl-4 border-l-2 border-transparent hover:border-blue-500" onclick="setFilter('team', '${team}', this)">👥 Team Stats</div>`;
+                players.forEach(p => {
+                    html += `<div class="sidebar-item pl-8 text-sm text-gray-400" onclick="setFilter('player', '${p}', this)">👤 ${p}</div>`;
+                });
+                html += `</div>`;
+                sb.innerHTML += html;
+            });
+        }
+
+        function setFilter(type, val, el) {
+            document.querySelectorAll('.sidebar-item').forEach(i => i.classList.remove('active', 'bg-blue-600', 'text-white'));
+            el.classList.add('active', 'bg-blue-600', 'text-white');
+            currentFilter = { type, value: val };
+            subFilter = { type: null, value: null };
+            updateDashboard();
+        }
+
+        function toggleSubFilter(type, value) {
+            if(subFilter.type === type && subFilter.value === value) subFilter = { type: null, value: null };
+            else subFilter = { type, value };
+            updateDashboard();
+        }
+        function clearSubFilter() { subFilter = { type: null, value: null }; updateDashboard(); }
+
+        function updateDashboard() {
+            let data = rawData;
+            if(currentFilter.type === 'team') data = rawData.filter(r => r.Team === currentFilter.value);
+            if(currentFilter.type === 'player') data = rawData.filter(r => r.Name === currentFilter.value);
+            
+            if(subFilter.type === 'zone') {
+                data = data.filter(r => getZoneIndex(r) === subFilter.value);
+                document.getElementById('sub-filter-badge').innerHTML = `Filter: Zone ${subFilter.value} ✕`;
+            } else if(subFilter.type === 'pos') {
+                data = data.filter(r => r.Pos && r.Pos.toUpperCase().includes(subFilter.value));
+                document.getElementById('sub-filter-badge').innerHTML = `Filter: ${subFilter.value} ✕`;
+            }
+
+            if(subFilter.type) document.getElementById('sub-filter-badge').classList.remove('hidden');
+            else document.getElementById('sub-filter-badge').classList.add('hidden');
+
+            document.getElementById('current-view-title').innerText = currentFilter.value || "Gesamtbericht";
+
+            // Print Title Update
+            const printHeader = document.getElementById('print-report-header');
+            const printSub = document.getElementById('print-subtitle');
+            let titleText = "Gesamtbericht";
+            let subText = new Date().toLocaleDateString('de-DE') + " - Analyse";
+
+            if (currentFilter.type === 'team') {
+                titleText = `Team-Analyse: ${currentFilter.value}`;
+            } else if (currentFilter.type === 'player') {
+                titleText = `Spieler-Analyse: ${currentFilter.value}`;
+                const pTeam = rawData.find(r => r.Name === currentFilter.value)?.Team;
+                subText += ` | Team: ${pTeam || '-'}`;
+            }
+
+            if(subFilter.type === 'pos') subText += ` | Filter: Position ${subFilter.value}`;
+            else if(subFilter.type === 'zone') subText += ` | Filter: Wurfzone ${subFilter.value}`;
+
+            if(printHeader) {
+                printHeader.querySelector('h1').innerText = titleText;
+                printSub.innerText = subText;
+            }
+            const footer = document.getElementById('print-footer');
+            if(footer) footer.innerText = `Report generiert am ${new Date().toLocaleString('de-DE')}`;
+
+
+            calcKPIs(data);
+            renderMatrix(data);
+            drawCourt(data);
+            renderStatsTable(data);
+            renderTimeline(data);
+            renderCharts(data);
+        }
+
+        /* --- VISUALIZATIONS --- */
+        function renderMatrix(data) {
+            const container = document.getElementById('matrix-container');
+            container.innerHTML = '';
+            
+            const stats = Array(42).fill(null).map(()=>({s:0, g:0}));
+            let totalShots = 0; let maxVal = 1;
+
+            data.forEach(r => {
+                let idx = getZoneIndex(r);
+                if(idx !== undefined && idx !== -1 && idx < 42) {
+                    const evt = (r.Ereignis||"").toUpperCase();
+                    stats[idx].s++; totalShots++;
+                    if(isGoal(evt)) stats[idx].g++;
+                    if(stats[idx].s > maxVal) maxVal = stats[idx].s;
+                }
+            });
+
+            for(let i=0; i<42; i++) {
+                const d = document.createElement('div');
+                d.className = 'm-cell';
+                if(subFilter.type === 'zone' && subFilter.value === i) d.classList.add('active-filter');
+                d.onclick = () => toggleSubFilter('zone', i); 
+
+                if(zoneTypes.goal.includes(i)) d.classList.add('zone-goal');
+                else if(zoneTypes.post.includes(i)) d.classList.add('zone-post');
+                else d.classList.add('zone-miss');
+
+                const col = i % 7; const isThin = (col === 1 || col === 5);
+                
+                if(stats[i].s > 0) {
+                    const isG = zoneTypes.goal.includes(i);
+                    const intensity = stats[i].s / maxVal;
+                    let bg = isG ? `rgba(0, 230, 118, ${0.3 + intensity*0.7})` 
+                          : (zoneTypes.post.includes(i) ? `rgba(255, 215, 0, ${0.4 + intensity*0.6})` 
+                          : `rgba(255, 82, 82, ${0.3 + intensity*0.7})`);
+                    d.style.backgroundColor = bg;
+                    
+                    const rate = Math.round((stats[i].g / stats[i].s)*100);
+                    const dist = Math.round((stats[i].s / totalShots)*100);
+
+                    if(isThin || zoneTypes.post.includes(i)) {
+                        if(isThin) d.classList.add('vertical-text');
+                        else d.classList.add('layout-row');
+                        d.innerHTML = `<span>${stats[i].g}/${stats[i].s}</span><span style="color:white; font-size:0.6rem">${rate}%</span>`;
+                    } else {
+                        d.innerHTML = `
+                            <span class="val-main">${stats[i].g}/${stats[i].s}</span>
+                            <span class="val-sub">${rate}%</span>
+                        `;
+                    }
+                    d.innerHTML += `<span class="val-dist">${dist}%</span>`;
+                    d.title = `Zone ${i}: ${dist}% der Würfe`;
+                }
+                container.appendChild(d);
+            }
+        }
+
+        function drawCourt(data) {
+            const canvas = document.getElementById('courtCanvas');
+            const ctx = canvas.getContext('2d');
+            const rect = canvas.parentElement.getBoundingClientRect();
+            canvas.width = rect.width * 2; canvas.height = rect.height * 2;
+            ctx.scale(2, 2);
+            
+            const w = rect.width;
+            const h = rect.height;
+            const cx = w / 2;
+            const goalY = 20;
+            const baseWidth = 800; const scale = 1; const relscale = (w / baseWidth) * scale; 
+
+            const clickZones = [];
+            ctx.clearRect(0,0,w,h);
+            
+            // Outer Lines
+            ctx.beginPath();
+            ctx.strokeStyle = "rgba(255,255,255,0.8)";
+            ctx.lineWidth = 3;
+            ctx.moveTo(0, goalY); ctx.lineTo(w, goalY);
+            ctx.moveTo(1, 0); ctx.lineTo(1, h); 
+            ctx.moveTo(w - 1, 0); ctx.lineTo(w - 1, h); 
+            ctx.stroke();
+            
+            // Court Lines
+            const m6_radius = 240 * relscale; 
+            const m9_radius = 365 * relscale; 
+            const straight_len = 70 * relscale; 
+
+            ctx.beginPath();
+            ctx.moveTo(cx - straight_len - m6_radius, goalY); 
+            ctx.arc(cx - straight_len, goalY, m6_radius, Math.PI, 0.5 * Math.PI, true);
+            ctx.lineTo(cx + straight_len, goalY + m6_radius);
+            ctx.arc(cx + straight_len, goalY, m6_radius, 0.5 * Math.PI, 0, true);
+            ctx.strokeStyle = "white"; ctx.lineWidth = 2; ctx.stroke(); ctx.fillStyle = "rgba(255,255,255,0.08)"; ctx.fill();
+
+            ctx.beginPath(); ctx.setLineDash([8, 8]);
+            ctx.moveTo(cx - straight_len - m9_radius, goalY);
+            ctx.arc(cx - straight_len, goalY, m9_radius, Math.PI, 0.5 * Math.PI, true);
+            ctx.lineTo(cx + straight_len, goalY + m9_radius);
+            ctx.arc(cx + straight_len, goalY, m9_radius, 0.5 * Math.PI, 0, true);
+            ctx.strokeStyle = "rgba(255,255,255,0.5)"; ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]);
+
+            ctx.beginPath(); ctx.moveTo(cx - (25 * relscale), goalY + (278 * relscale)); ctx.lineTo(cx + (25 * relscale), goalY + (278 * relscale)); ctx.lineWidth = 3; ctx.strokeStyle="white"; ctx.stroke();
+            
+            // Goal
+            const goalWidth = 114 * relscale; const goalDepth = 10 * relscale; const halfGoalWidth = goalWidth / 2;
+            ctx.fillStyle = "#111"; ctx.fillRect(cx - halfGoalWidth, goalY - goalDepth, goalWidth, goalDepth);
+            ctx.strokeStyle = "red"; ctx.lineWidth = 2 * relscale; ctx.strokeRect(cx - halfGoalWidth, goalY - goalDepth, goalWidth, goalDepth);
+            
+            // Zones
+            const yOffset = goalY;
+            const posMap = {
+                'LA': { x: w * 0.03, y: goalY + (10 * relscale) }, 
+                'RA': { x: w * 0.97, y: goalY + (10 * relscale) }, 
+                'RL NAH': { x: w * 0.17, y: goalY + (260 * relscale) },
+                'RR NAH': { x: w * 0.83, y: goalY + (260 * relscale) },
+                'RM NAH': { x: w * 0.5, y: goalY + (338 * relscale) }, 
+                'RL FERN': { x: w * 0.03, y: goalY + (381 * relscale) },
+                'RR FERN': { x: w * 0.97, y: goalY + (381 * relscale) },
+                'RM FERN': { x: w * 0.5, y: goalY + (381 * relscale) },
+                'KM': { x: w * 0.5, y: goalY + (248 * relscale) },
+                '7M': { x: w * 0.5, y: goalY + (290 * relscale) },
+                'KONTER': { x: w * 0.5, y: goalY + (435 * relscale) }
+            };
+
+            Object.keys(posMap).forEach(key => {
+                const c = posMap[key];
+                ctx.beginPath(); ctx.arc(c.x, c.y, 20, 0, Math.PI*2);
+                if(subFilter.type === 'pos' && key === subFilter.value) {
+                    ctx.fillStyle = "rgba(41, 121, 255, 0.3)"; ctx.fill(); ctx.strokeStyle = "#2979ff"; ctx.stroke();
+                }
+                clickZones.push({key, x:c.x, y:c.y, r:20});
+                
+                ctx.fillStyle = "rgba(255,255,255,0.5)"; ctx.font = "bold 9px Arial"; ctx.textAlign = "center";
+                ctx.fillText(key.replace('FERN','F').replace('NAH','N'), c.x, c.y + 25); 
+            });
+
+            // Dots
+            data.forEach(r => {
+                if(!r.Pos) return;
+                let k = r.Pos.toUpperCase();
+                if(k.includes('7M')) k='7M';
+                else if(k.includes('RL') && k.includes('NAH')) k='RL NAH';
+                else if(k.includes('RL')) k='RL FERN'; 
+                else if(k.includes('RR') && k.includes('NAH')) k='RR NAH';
+                else if(k.includes('RR')) k='RR FERN';
+                else if(k.includes('RM') && k.includes('NAH')) k='RM NAH';
+                else if(k.includes('RM')) k='RM FERN';
+                else if(k.includes('KM') || k.includes('KREIS')) k='KM';
+                else if(k.includes('LA')) k='LA';
+                else if(k.includes('RA')) k='RA';
+                
+                let c = posMap[k];
+                if(c) {
+                    const jx = (Math.random()-0.5)*15; const jy = (Math.random()-0.5)*15;
+                    ctx.beginPath(); ctx.arc(c.x + jx, c.y + jy, 5, 0, Math.PI*2);
+                    const evt = (r.Ereignis||"").toUpperCase();
+                    if(isGoal(evt)) ctx.fillStyle = "#00e676"; else if(isMiss(evt)) ctx.fillStyle = "#ff5252"; else ctx.fillStyle = "gray";
+                    ctx.fill(); ctx.strokeStyle = "black"; ctx.lineWidth = 1; ctx.stroke();
+                }
+            });
+
+            canvas.onclick = (e) => {
+                const rect = canvas.getBoundingClientRect();
+                const x = (e.clientX - rect.left) * (canvas.width / rect.width) / 2;
+                const y = (e.clientY - rect.top) * (canvas.height / rect.height) / 2;
+                
+                let clicked = null;
+                clickZones.forEach(z => {
+                    const dist = Math.sqrt((x-z.x)**2 + (y-z.y)**2);
+                    if(dist < z.r) clicked = z.key;
+                });
+                if(clicked) toggleSubFilter('pos', clicked);
+                else clearSubFilter();
+            };
+        }
+        
+        function renderTimeline(data) {
+            const l = document.getElementById('timeline-list'); l.innerHTML = ''; 
+            data.forEach(r => { 
+                const evt = (r.Ereignis||"").toUpperCase(); 
+                let c = "border-gray-600", i="⏱️"; 
+                if(isGoal(evt)) { c="border-green-500 bg-green-900/10"; i="⚽"; } 
+                else if(isMiss(evt)) { c="border-red-500"; i="❌"; } 
+                else if(evt.includes('2 MIN')) { c="border-yellow-500"; i="⚠️"; } 
+                
+                l.innerHTML += `
+                    <div class="flex justify-between p-2 border-l-4 ${c} bg-[#1a1a1a] rounded mb-1 items-center">
+                        <div class="flex gap-3 items-center">
+                            <span class="text-xs text-gray-500 font-mono">${r.Zeit}</span>
+                            <div>
+                                <div class="text-sm text-gray-200 font-bold">${i} ${r.Ereignis}</div>
+                                <div class="text-xs text-gray-400">${r.Name||'-'} (${r.Team||'-'})</div>
+                            </div>
+                        </div>
+                        <span class="font-bold text-gray-400 font-mono text-lg">${r.Stand}</span>
+                    </div>`; 
+            });
+        }
+
+        function calcKPIs(data) {
+             let g=0, s=0, pG=0, pS=0, tf=0, mins=0;
+             let sevenDrawn=0, steals=0, blocks=0, fouls=0; 
+             
+             // Track player stats for Best Off/Def
+             const pStats = {};
+
+            data.forEach(r => {
+                const evt = (r.Ereignis || "").toUpperCase();
+                const seven = is7m(r);
+                
+                // TEAM STATS
+                if(isGoal(evt) || isMiss(evt) || seven) {
+                    s++; if(seven) pS++;
+                    if(isGoal(evt)) { g++; if(seven) pG++; }
+                }
+                if(evt.includes('TECH') || evt.includes('FEHLPASS')) tf++;
+                if(evt.includes('2 MIN')) mins += 2;
+                if(evt.includes('ROT')) mins += 10;
+                
+                if(evt.includes('7M') && (evt.includes('HOLT') || evt.includes('GEZ'))) sevenDrawn++;
+                if(evt.includes('ABGEFANGEN') || evt.includes('STEAL')) steals++;
+                if(evt.includes('BLOCK')) blocks++;
+                if(evt.includes('STOPP') || evt.includes('FOUL')) fouls++;
+
+                // PLAYER AGGREGATION
+                if(r.Name) {
+                    const n = r.Name;
+                    if(!pStats[n]) pStats[n] = { g:0, s:0, tf:0, min:0, steals:0, blocks:0, blocked:0, sevenDrawn:0, fouls:0 };
+                    const p = pStats[n];
+                    
+                    if(isGoal(evt) || isMiss(evt) || seven) { 
+                        p.s++; 
+                        if(isGoal(evt)) p.g++; 
+                    }
+                    if(evt.includes('TECH') || evt.includes('FEHLPASS') || evt.includes('SCHRITT')) p.tf++;
+                    if(evt.includes('2 MIN')) p.min+=2;
+                    if(evt.includes('ROT')) p.min+=10;
+                    
+                    if(evt === 'BLOCK' || (evt.includes('BLOCK') && !evt.includes('GEBLOCKT'))) p.blocks++;
+                    if(evt.includes('GEBLOCKT') || evt.includes('WURF GEBLOCKT')) p.blocked++;
+                    if(evt.includes('ABGEFANGEN') || evt.includes('STEAL')) p.steals++;
+                    if((evt.includes('7M') && (evt.includes('HOLT') || evt.includes('GEZ')))) p.sevenDrawn++;
+                    if(evt.includes('STOPP') || (evt.includes('FOUL') && !evt.includes('STÜRMER') && !evt.includes('OFFENSIV'))) p.fouls++;
+                }
+            });
+            
+            // Calculate Team KPIs
+            const eff = s>0 ? Math.round((g/s)*100) : 0;
+            const pEff = pS>0 ? Math.round((pG/pS)*100) : 0;
+            
+            document.getElementById('kpi-goals').innerText = `${g} / ${s}`;
+            document.getElementById('kpi-efficiency').innerText = `${eff}% Effizienz`;
+            document.getElementById('kpi-7m').innerText = `${pG} / ${pS}`;
+            document.getElementById('kpi-7m-perc').innerText = `${pEff}% Quote`;
+            document.getElementById('kpi-turnovers').innerText = tf;
+            document.getElementById('kpi-discipline').innerText = `${mins} min`;
+            
+            const kpi7mD = document.getElementById('kpi-7m-drawn'); if(kpi7mD) kpi7mD.innerText = sevenDrawn;
+            const kpiSteals = document.getElementById('kpi-steals'); if(kpiSteals) kpiSteals.innerText = steals;
+            const kpiBlocks = document.getElementById('kpi-blocks'); if(kpiBlocks) kpiBlocks.innerText = blocks;
+            const kpiFouls = document.getElementById('kpi-fouls'); if(kpiFouls) kpiFouls.innerText = fouls;
+
+            // Calculate Best Players
+            let bestOff = { name: "-", val: -999 };
+            let bestDef = { name: "-", val: -999 };
+            let bestPos = "-"; let maxPosR = 0; const posStats = {}; // Recalc pos stats if needed or use simplified logic
+
+            // Position stats logic (simplified from previous)
+            // Note: Original code calculated Best Pos inside the loop. I'll skip it or re-add if needed.
+            // Original `bestPos` logic was based on `posStats`.
+            // I'll calculate posStats separately to maintain feature.
+             data.forEach(r => {
+                 if(r.Pos && !is7m(r) && (isGoal((r.Ereignis||"").toUpperCase()) || isMiss((r.Ereignis||"").toUpperCase()))) {
+                     if(!posStats[r.Pos]) posStats[r.Pos]={g:0,s:0}; 
+                     posStats[r.Pos].s++;
+                     if(isGoal((r.Ereignis||"").toUpperCase())) posStats[r.Pos].g++;
+                 }
+             });
+             for(let p in posStats) { if(posStats[p].s > 1) { let r = posStats[p].g / posStats[p].s; if(r > maxPosR) { maxPosR = r; bestPos = p; } } }
+             document.getElementById('kpi-best-pos').innerText = bestPos !== "-" ? `${bestPos} (${Math.round(maxPosR*100)}%)` : "-";
+
+            // Loop players for Ratings
+            Object.keys(pStats).forEach(name => {
+                const p = pStats[name];
+                const misses = p.s - p.g;
+                // FORMULA V4.4 (User defined)
+                const offRate = (p.g*1.6) + (p.sevenDrawn*1.0) - (p.tf*1.4) - (misses*1.0) - (p.blocked*0.5);
+                const defRate = (p.steals*1.5) + (p.blocks*1.2) + (p.fouls*0.2) - (p.min*2.0);
+                
+                if(offRate > bestOff.val) { bestOff.name = name; bestOff.val = offRate; }
+                if(defRate > bestDef.val) { bestDef.name = name; bestDef.val = defRate; }
+            });
+
+            const kpiBestOff = document.getElementById('kpi-best-off'); 
+            if(kpiBestOff) { kpiBestOff.innerText = bestOff.name; document.getElementById('kpi-best-off-val').innerText = bestOff.val.toFixed(1) + " Rating"; }
+            
+            const kpiBestDef = document.getElementById('kpi-best-def');
+            if(kpiBestDef) { kpiBestDef.innerText = bestDef.name; document.getElementById('kpi-best-def-val').innerText = bestDef.val.toFixed(1) + " Rating"; }
+        }
+        
+        function renderStatsTable(data) {
+            const tbody = document.getElementById('stats-body'); tbody.innerHTML = '';
+            const stats = {};
+            
+            data.forEach(r => { 
+                if(!r.Name) return; 
+                const n = r.Name; 
+                if(!stats[n]) stats[n] = {
+                    name:n, g:0, s:0, pG:0, pS:0, tf:0, min:0, 
+                    steals:0, blocks:0, blocked:0, sevenDrawn:0, fouls:0,
+                    tar:{}
+                }; 
+                const s = stats[n]; 
+                const evt = (r.Ereignis||"").toUpperCase(); 
+                const seven = is7m(r); 
+                
+                if(isGoal(evt) || isMiss(evt) || seven) { 
+                    s.s++; 
+                    if(seven) s.pS++; 
+                    if(isGoal(evt)) { 
+                        s.g++; 
+                        if(seven) s.pG++; 
+                    }
+                }
+                
+                if(evt.includes('TECH') || evt.includes('FEHLPASS') || evt.includes('SCHRITT')) s.tf++;
+                if(evt.includes('2 MIN')) s.min+=2;
+                if(evt.includes('ROT')) s.min+=10; 
+                
+                if(evt === 'BLOCK' || (evt.includes('BLOCK') && !evt.includes('GEBLOCKT'))) s.blocks++;
+                if(evt.includes('GEBLOCKT') || evt.includes('WURF GEBLOCKT')) s.blocked++;
+                
+                if(evt.includes('ABGEFANGEN') || evt.includes('STEAL')) s.steals++;
+                if((evt.includes('7M') && (evt.includes('HOLT') || evt.includes('GEZ')))) s.sevenDrawn++;
+                
+                if(evt.includes('STOPP') || (evt.includes('FOUL') && !evt.includes('STÜRMER') && !evt.includes('OFFENSIV'))) s.fouls++;
+
+                if(r.Ziel) { const z = r.Ziel.toUpperCase(); s.tar[z] = (s.tar[z]||0)+1; } 
+            });
+
+            Object.values(stats).forEach(p => { 
+                const q = p.s>0 ? Math.round((p.g/p.s)*100) : 0; 
+                const misses = p.s - p.g;
+                
+                // FORMULA V4.4
+                const offRate = (p.g*1.6) + (p.sevenDrawn*1.0) - (p.tf*1.4) - (misses*1.0) - (p.blocked*0.5);
+                const defRate = (p.steals*1.5) + (p.blocks*1.2) + (p.fouls*0.2) - (p.min*1.0);
+                const totalRate = offRate + defRate;
+                
+                tbody.innerHTML += `
+                <tr class="border-b border-gray-800 hover:bg-[#252525] transition">
+                    <td class="px-2 py-2 text-white font-bold whitespace-nowrap">${p.name}</td>
+                    <td class="px-2 py-2 text-green-400 font-mono">${p.g}/${p.s}</td>
+                    <td class="px-2 py-2 text-gray-300 text-xs">${q}%</td>
+                    <td class="px-2 py-2 text-gray-500 text-xs">${p.pG}/${p.pS}</td>
+                    
+                    <td class="px-2 py-2 text-orange-400 font-bold bg-orange-900/10 text-center">${p.sevenDrawn}</td>
+                    <td class="px-2 py-2 text-blue-400 font-bold bg-blue-900/10 text-center">${p.steals}</td>
+                    <td class="px-2 py-2 text-purple-400 font-bold bg-purple-900/10 text-center">${p.blocks}</td>
+                    <td class="px-2 py-2 text-pink-500 font-bold bg-pink-900/10 text-center">${p.fouls}</td>
+                    <td class="px-2 py-2 text-red-400 text-center">${p.blocked}</td>
+                    
+                    <td class="px-2 py-2 text-yellow-500 font-bold text-center">${p.tf}</td>
+                    <td class="px-2 py-2 text-gray-400 text-xs text-center">${p.min}'</td>
+                    
+                    <td class="px-2 py-2 font-bold text-green-300 text-right bg-green-900/20">${offRate.toFixed(1)}</td>
+                    <td class="px-2 py-2 font-bold text-red-300 text-right bg-red-900/20">${defRate.toFixed(1)}</td>
+                    <td class="px-2 py-2 font-bold text-xl text-right ${totalRate >= 0 ? 'text-white' : 'text-gray-500'}">${totalRate.toFixed(1)}</td>
+                </tr>`; 
+            });
+        }
+        let scoreChartInstance = null; let freqChartInstance = null; let perfChartInstance = null;
+        function renderCharts(data) {
+            const timeData = []; let scoreHome = 0, scoreGuest = 0; const freqBins = Array(13).fill(0).map(()=>({h:0, g:0}));
+            const sortedData = [...data].sort((a,b) => parseTime(a.Zeit) - parseTime(b.Zeit));
+            
+            sortedData.forEach(r => {
+                const evt = (r.Ereignis||"").toUpperCase(); const t = parseTime(r.Zeit);
+                const isH = r.Team === teams.home;
+                if(isGoal(evt)) {
+                    if(isH) scoreHome++; else scoreGuest++;
+                    const bin = Math.min(Math.floor(t / 300), 12);
+                    if(isH) freqBins[bin].h++; else freqBins[bin].g++;
+                    timeData.push({ x: t/60, yh: scoreHome, yg: scoreGuest });
+                }
+            });
+
+            const ctxS = document.getElementById('scoreChart').getContext('2d');
+            if(scoreChartInstance) scoreChartInstance.destroy();
+            scoreChartInstance = new Chart(ctxS, {
+                type: 'line',
+                data: { datasets: [{ label: teams.home, data: timeData.map(d=>({x:d.x, y:d.yh})), borderColor: '#00e676', tension:0.1, pointRadius:2 }, { label: teams.guest, data: timeData.map(d=>({x:d.x, y:d.yg})), borderColor: '#ff5252', tension:0.1, pointRadius:2 }] },
+                options: { responsive: true, maintainAspectRatio: false, scales: { x: { type: 'linear', min: 0, max: 60 }, y: { beginAtZero: true } } }
+            });
+
+            const ctxF = document.getElementById('freqChart').getContext('2d');
+            if(freqChartInstance) freqChartInstance.destroy();
+            freqChartInstance = new Chart(ctxF, {
+                type: 'bar',
+                data: { labels: freqBins.map((_, i) => `${i*5}-${(i+1)*5}`), datasets: [{ label: teams.home, data: freqBins.map(b=>b.h), backgroundColor: '#00e676' }, { label: teams.guest, data: freqBins.map(b=>b.g), backgroundColor: '#ff5252' }] },
+                options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, title: { display: true, text: 'Tore / 5 Min', color:'#888' } } }
+            });
+        
+            // --- PERFORMANCE CHART (MOMENTUM) ---
+            const perfBins = Array(13).fill(null).map(()=>({ hPos:0, hNeg:0, gPos:0, gNeg:0 }));
+            
+            sortedData.forEach(r => {
+                const evt = (r.Ereignis||"").toUpperCase();
+                const t = parseTime(r.Zeit);
+                const bin = Math.min(Math.floor(t / 300), 12);
+                const isHome = r.Team === teams.home;
+                
+                let val = 0;
+                // FORMULA WEIGHTS
+                if(isGoal(evt)) val = 1.6;
+                else if(evt.includes('7M') && (evt.includes('HOLT') || evt.includes('GEZ'))) val = 1.0;
+                else if(evt.includes('ABGEFANGEN') || evt.includes('STEAL')) val = 1.5;
+                else if(evt === 'BLOCK' || (evt.includes('BLOCK') && !evt.includes('GEBLOCKT'))) val = 1.2;
+                else if(evt.includes('STOPP') || (evt.includes('FOUL') && !evt.includes('STÜRMER') && !evt.includes('OFFENSIV'))) val = 0.2;
+                
+                else if(evt.includes('TECH') || evt.includes('FEHLPASS') || evt.includes('SCHRITT')) val = -1.4;
+                else if(isMiss(evt)) { 
+                    val = -1.0; 
+                    if(evt.includes('GEBLOCKT') || evt.includes('WURF GEBLOCKT')) val -= 0.5; 
+                }
+                else if(evt.includes('2 MIN')) val = -4.0;
+                else if(evt.includes('ROT')) val = -10.0;
+                
+                if(val !== 0) {
+                    if(isHome) {
+                        if(val > 0) perfBins[bin].hPos += val;
+                        else perfBins[bin].hNeg += val;
+                    } else {
+                        if(val > 0) perfBins[bin].gPos += val;
+                        else perfBins[bin].gNeg += val;
+                    }
+                }
+            });
+            
+            const ctxP = document.getElementById('perfChart').getContext('2d');
+            if(perfChartInstance) perfChartInstance.destroy();
+            
+            perfChartInstance = new Chart(ctxP, {
+                type: 'bar',
+                data: {
+                    labels: perfBins.map((_, i) => `${i*5}-${(i+1)*5}`),
+                    datasets: [
+                        { label: teams.home + ' (+)', data: perfBins.map(b=>b.hPos), backgroundColor: '#00e676', stack: 'stack0' },
+                        { label: teams.home + ' (-)', data: perfBins.map(b=>b.hNeg), backgroundColor: '#ff5252', stack: 'stack0' },
+                        { label: teams.guest + ' (+)', data: perfBins.map(b=>b.gPos), backgroundColor: '#2979ff', stack: 'stack1' },
+                        { label: teams.guest + ' (-)', data: perfBins.map(b=>b.gNeg), backgroundColor: '#ffea00', stack: 'stack1' }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        x: { stacked: true },
+                        y: { beginAtZero: true, stacked: true }
+                    },
+                    plugins: {
+                        legend: { position: 'top' },
+                        title: { display: true, text: 'Momentum (Weighted)', color:'#888' },
+                        tooltip: { mode: 'index', intersect: false }
+                    }
+                }
+            });
+    }
+        function parseTime(t) { if(!t) return 0; if(typeof t==='number') return t*86400; const p=t.split(':'); return parseInt(p[0])*60+parseInt(p[1]); }
+        function switchTab(id){ document.getElementById('tab-stats').classList.add('hidden'); document.getElementById('tab-timeline').classList.add('hidden'); document.getElementById(`tab-${id}`).classList.remove('hidden'); }
+        function sortTable(n) { var table, rows, switching, i, x, y, shouldSwitch, dir, switchcount = 0; table = document.getElementById("stats-table"); switching = true; dir = "asc"; while (switching) { switching = false; rows = table.rows; for (i = 1; i < (rows.length - 1); i++) { shouldSwitch = false; x = rows[i].getElementsByTagName("TD")[n]; y = rows[i + 1].getElementsByTagName("TD")[n]; let xVal = x.innerHTML.toLowerCase(); let yVal = y.innerHTML.toLowerCase(); if(!isNaN(parseFloat(xVal))) { xVal = parseFloat(xVal); yVal = parseFloat(yVal); } if (dir == "asc") { if (xVal > yVal) { shouldSwitch = true; break; } } else if (dir == "desc") { if (xVal < yVal) { shouldSwitch = true; break; } } } if (shouldSwitch) { rows[i].parentNode.insertBefore(rows[i + 1], rows[i]); switching = true; switchcount ++; } else { if (switchcount == 0 && dir == "asc") { dir = "desc"; switching = true; } } } }
+        
+        /* --- SIDEBAR TOGGLE --- */
+        function toggleSidebar() {
+            const sb = document.getElementById('sidebar');
+            const isClosed = sb.classList.contains('w-0');
+
+            if (isClosed) {
+                // Öffnen
+                sb.classList.remove('w-0');
+                sb.classList.add('w-64', 'border-r');
+            } else {
+                // Schließen
+                sb.classList.remove('w-64', 'border-r');
+                sb.classList.add('w-0');
+            }
+
+            // Charts aktualisieren, da sich die Breite des Hauptbereichs geändert hat
+            setTimeout(() => {
+                window.dispatchEvent(new Event('resize'));
+            }, 350); // Warten bis Animation (300ms) fertig ist
+        }
+        
+        window.addEventListener('resize', () => {
+            clearTimeout(window.resizeTimer);
+            window.resizeTimer = setTimeout(() => {
+                if (rawData.length > 0) {
+                    updateDashboard(); 
+                }
+            }, 250);
+        });
+        
+    </script>
+</body>
+</html>
